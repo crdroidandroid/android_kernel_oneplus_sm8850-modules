@@ -4460,6 +4460,7 @@ int oplus_adfr_set_test_te(void *buf)
 /* test te */
 int _oplus_adfr_set_test_te(struct dsi_panel *panel, unsigned int test_te_config)
 {
+	unsigned int old_config = OPLUS_ADFR_TEST_TE_DISABLE;
 	unsigned int test_te_irq = 0;
 	struct oplus_adfr_params *p_oplus_adfr_params = NULL;
 
@@ -4495,13 +4496,28 @@ int _oplus_adfr_set_test_te(struct dsi_panel *panel, unsigned int test_te_config
 
 	OPLUS_ADFR_TRACE_BEGIN("oplus_adfr_set_test_te");
 
+	global_test_te_config = test_te_config;
+
+	old_config = p_oplus_adfr_params->test_te.config;
+	if (old_config == test_te_config) {
+		ADFR_INFO("do nothing while the value of test_te_config was not changed\n");
+		goto end;
+	}
+
 	p_oplus_adfr_params->test_te.config = test_te_config;
-	global_test_te_config = p_oplus_adfr_params->test_te.config;
 	ADFR_INFO("oplus_adfr_test_te_config:%u\n", p_oplus_adfr_params->test_te.config);
 	OPLUS_ADFR_TRACE_INT("oplus_adfr_test_te_config", p_oplus_adfr_params->test_te.config);
 
+	/*
+	 * Only toggle the irq on a real disabled <-> enabled transition, so that
+	 * switching between the two enabled modes does not cause unbalanced
+	 * enable_irq()/disable_irq() calls.
+	 */
+	if ((old_config == OPLUS_ADFR_TEST_TE_DISABLE) == (test_te_config == OPLUS_ADFR_TEST_TE_DISABLE))
+		goto end;
+
 	test_te_irq = gpio_to_irq(p_oplus_adfr_params->test_te.gpio);
-	if (p_oplus_adfr_params->test_te.config != OPLUS_ADFR_TEST_TE_DISABLE) {
+	if (test_te_config != OPLUS_ADFR_TEST_TE_DISABLE) {
 		enable_irq(test_te_irq);
 		ADFR_INFO("enable test te irq\n");
 	} else {
@@ -4509,6 +4525,7 @@ int _oplus_adfr_set_test_te(struct dsi_panel *panel, unsigned int test_te_config
 		ADFR_INFO("disable test te irq\n");
 	}
 
+end:
 	OPLUS_ADFR_TRACE_END("oplus_adfr_set_test_te");
 
 	ADFR_DEBUG("end\n");
@@ -4575,7 +4592,6 @@ ssize_t oplus_adfr_set_test_te_attr(struct kobject *obj,
 	struct kobj_attribute *attr, const char *buf, size_t count)
 {
 	unsigned int test_te_config = OPLUS_ADFR_TEST_TE_DISABLE;
-	unsigned int test_te_irq = 0;
 	struct dsi_display *display = oplus_display_get_current_display();
 	struct oplus_adfr_params *p_oplus_adfr_params = NULL;
 
@@ -4611,25 +4627,13 @@ ssize_t oplus_adfr_set_test_te_attr(struct kobject *obj,
 
 	OPLUS_ADFR_TRACE_BEGIN("oplus_adfr_set_test_te_attr");
 
-	sscanf(buf, "%u", &test_te_config);
-
-	if (p_oplus_adfr_params->test_te.config != test_te_config) {
-		p_oplus_adfr_params->test_te.config = test_te_config;
-		global_test_te_config = p_oplus_adfr_params->test_te.config;
-		ADFR_INFO("oplus_adfr_test_te_config:%u\n", p_oplus_adfr_params->test_te.config);
-		OPLUS_ADFR_TRACE_INT("oplus_adfr_test_te_config", p_oplus_adfr_params->test_te.config);
-
-		test_te_irq = gpio_to_irq(p_oplus_adfr_params->test_te.gpio);
-		if (p_oplus_adfr_params->test_te.config != OPLUS_ADFR_TEST_TE_DISABLE) {
-			enable_irq(test_te_irq);
-			ADFR_INFO("enable test te irq\n");
-		} else {
-			disable_irq(test_te_irq);
-			ADFR_INFO("disable test te irq\n");
-		}
-	} else {
-		ADFR_INFO("do nothing while the value of test_te_config was not changed\n");
+	if (sscanf(buf, "%u", &test_te_config) != 1) {
+		ADFR_ERR("invalid test te config\n");
+		OPLUS_ADFR_TRACE_END("oplus_adfr_set_test_te_attr");
+		return -EINVAL;
 	}
+
+	_oplus_adfr_set_test_te(display->panel, test_te_config);
 
 	OPLUS_ADFR_TRACE_END("oplus_adfr_set_test_te_attr");
 
